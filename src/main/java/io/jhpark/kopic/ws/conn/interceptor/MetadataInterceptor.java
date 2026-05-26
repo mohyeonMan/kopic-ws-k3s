@@ -14,6 +14,8 @@ import org.springframework.web.socket.server.HandshakeInterceptor;
 import org.springframework.web.util.UriComponentsBuilder;
 
 import io.jhpark.kopic.ws.common.metrics.WsMetrics;
+import io.jhpark.kopic.ws.conn.token.InvalidRouteTokenException;
+import io.jhpark.kopic.ws.conn.token.RouteTokenVerifier;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
@@ -28,6 +30,7 @@ public class MetadataInterceptor implements HandshakeInterceptor {
 	public static final String ATTR_ACTION = "action";
 
 	private final WsMetrics wsMetrics;
+	private final RouteTokenVerifier routeTokenVerifier;
 
     
     @Override
@@ -39,54 +42,26 @@ public class MetadataInterceptor implements HandshakeInterceptor {
 	) {
 		URI uri = request.getURI();
 		var queryParams = UriComponentsBuilder.fromUri(uri).build().getQueryParams();
-		String geId;
-		String roomCode;
-		String nickname;
-		int action;
 		try {
-			geId = decodeQueryParam(queryParams.getFirst("geId"));
-			roomCode = decodeQueryParam(queryParams.getFirst("roomCode"));
-			nickname = decodeQueryParam(queryParams.getFirst("nickname"));
-			action = parseAction(decodeQueryParam(queryParams.getFirst("action")));
-		} catch (IllegalArgumentException e) {
-			log.warn("ws handshake rejected invalid query params: {}", e.getMessage());
+			String routeToken = decodeQueryParam(queryParams.getFirst("routeToken"));
+			var metadata = routeTokenVerifier.verify(routeToken);
+
+			log.info("ws handshake accepted geId={} roomCode={}", metadata.geId(), metadata.roomCode());
 			wsMetrics.increment(
 				"kopic_ws_handshake_total",
 				"result",
-				"rejected",
+				"accepted",
 				"reason",
-				"invalid_query_params"
+				"none"
 			);
-			response.setStatusCode(HttpStatus.BAD_REQUEST);
-			return false;
+			attributes.put(ATTR_ROOM_CODE, metadata.roomCode());
+			attributes.put(ATTR_GE_ID, metadata.geId());
+			attributes.put(ATTR_NICKNAME, metadata.nickname());
+			attributes.put(ATTR_ACTION, metadata.action());
+			return true;
+		} catch (InvalidRouteTokenException | IllegalArgumentException e) {
+			return reject(response, "invalid_route_token", e.getMessage());
 		}
-
-		if (geId == null || geId.isBlank() || nickname == null || nickname.isBlank()) {
-			log.warn("ws handshake rejected missing query params geId={} nickname={}", geId, nickname);
-			wsMetrics.increment(
-				"kopic_ws_handshake_total",
-				"result",
-				"rejected",
-				"reason",
-				"missing_required_params"
-			);
-			response.setStatusCode(HttpStatus.BAD_REQUEST);
-			return false;
-		}
-
-		log.info("ws handshake accepted geId={} roomCode={}", geId, roomCode);
-		wsMetrics.increment(
-			"kopic_ws_handshake_total",
-			"result",
-			"accepted",
-			"reason",
-			"none"
-		);
-		attributes.put(ATTR_ROOM_CODE, roomCode);
-		attributes.put(ATTR_GE_ID, geId);
-		attributes.put(ATTR_NICKNAME, nickname);
-		attributes.put(ATTR_ACTION, action);
-		return true;
 	}
 
 	private String decodeQueryParam(String value) {
@@ -100,15 +75,17 @@ public class MetadataInterceptor implements HandshakeInterceptor {
 		}
 	}
 
-	private int parseAction(String value) {
-		if (value == null || value.isBlank()) {
-			return 0;
-		}
-		try {
-			return Integer.parseInt(value);
-		} catch (NumberFormatException e) {
-			throw new IllegalArgumentException("invalid action: " + value, e);
-		}
+	private boolean reject(ServerHttpResponse response, String reason, String message) {
+		log.warn("ws handshake rejected {}: {}", reason, message);
+		wsMetrics.increment(
+			"kopic_ws_handshake_total",
+			"result",
+			"rejected",
+			"reason",
+			reason
+		);
+		response.setStatusCode(HttpStatus.UNAUTHORIZED);
+		return false;
 	}
 
     @Override

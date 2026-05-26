@@ -12,7 +12,7 @@ import lombok.RequiredArgsConstructor;
 
 @Configuration
 @EnableWebSocket
-@EnableConfigurationProperties(WsConnProperties.class)
+@EnableConfigurationProperties({ WsConnProperties.class, RouteTokenProperties.class })
 @RequiredArgsConstructor
 public class WebsocketConfig implements WebSocketConfigurer {
 

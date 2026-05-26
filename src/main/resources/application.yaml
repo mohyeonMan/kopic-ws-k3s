@@ -16,6 +16,8 @@ management:
 
 kopic:
   node-id: ${KOPIC_NODE_ID:ws-local}
+  route-token:
+    secret: ${KOPIC_ROUTE_TOKEN_SECRET}
   ws:
     endpoint: ${KOPIC_WS_ENDPOINT:/ws}
     max-text-message-size: ${KOPIC_WS_MAX_TEXT_MESSAGE_SIZE:8192}
