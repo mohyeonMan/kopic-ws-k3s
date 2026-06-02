@@ -1,6 +1,7 @@
 package io.jhpark.kopic.ws.common.config;
 
 
+import io.jhpark.kopic.ws.common.lifecycle.LifecyclePhases;
 import org.springframework.amqp.core.Binding;
 import org.springframework.amqp.core.BindingBuilder;
 import org.springframework.amqp.core.Queue;
@@ -63,6 +64,7 @@ public class RabbitConfig {
 	public SimpleRabbitListenerContainerFactory rabbitListenerContainerFactory(ConnectionFactory connectionFactory) {
 		SimpleRabbitListenerContainerFactory factory = new SimpleRabbitListenerContainerFactory();
 		factory.setConnectionFactory(connectionFactory);
+		factory.setPhase(LifecyclePhases.RABBIT_LISTENER);
 		// factory.setMessageConverter(rabbitJsonMessageConverter);
 		return factory;
 	}

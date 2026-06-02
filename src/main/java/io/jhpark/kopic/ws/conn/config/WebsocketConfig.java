@@ -6,13 +6,14 @@ import org.springframework.web.socket.config.annotation.EnableWebSocket;
 import org.springframework.web.socket.config.annotation.WebSocketConfigurer;
 import org.springframework.web.socket.config.annotation.WebSocketHandlerRegistry;
 
+import io.jhpark.kopic.ws.common.config.DrainProperties;
 import io.jhpark.kopic.ws.conn.handler.WsConnHandler;
 import io.jhpark.kopic.ws.conn.interceptor.MetadataInterceptor;
 import lombok.RequiredArgsConstructor;
 
 @Configuration
 @EnableWebSocket
-@EnableConfigurationProperties({ WsConnProperties.class, RouteTokenProperties.class })
+@EnableConfigurationProperties({ WsConnProperties.class, RouteTokenProperties.class, DrainProperties.class })
 @RequiredArgsConstructor
 public class WebsocketConfig implements WebSocketConfigurer {
 

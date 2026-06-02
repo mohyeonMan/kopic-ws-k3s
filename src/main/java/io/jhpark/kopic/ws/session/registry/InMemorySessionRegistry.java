@@ -1,6 +1,7 @@
 package io.jhpark.kopic.ws.session.registry;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -44,6 +45,11 @@ public class InMemorySessionRegistry implements SessionRegistry {
 			log.info("Session roomId updated sessionId={} roomId={}", sessionId, roomId);
 			return session;
 		});
+	}
+
+	@Override
+	public List<WsSession> activeSessions() {
+		return List.copyOf(sessionsBySessionId.values());
 	}
 
 	@Override

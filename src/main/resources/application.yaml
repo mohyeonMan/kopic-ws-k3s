@@ -1,10 +1,19 @@
+server:
+  shutdown: graceful
+
 spring:
   application:
     name: kopic-ws
+  lifecycle:
+    timeout-per-shutdown-phase: ${KOPIC_SHUTDOWN_PHASE_TIMEOUT:70m}
   profiles:
     default: local
 
 management:
+  endpoint:
+    health:
+      probes:
+        enabled: true
   endpoints:
     web:
       exposure:
@@ -21,6 +30,9 @@ kopic:
   ws:
     endpoint: ${KOPIC_WS_ENDPOINT:/ws}
     max-text-message-size: ${KOPIC_WS_MAX_TEXT_MESSAGE_SIZE:8192}
+  drain:
+    timeout: ${KOPIC_DRAIN_TIMEOUT:3600s}
+    poll-interval: ${KOPIC_DRAIN_POLL_INTERVAL:60s}
   rabbit:
     outbound-exchange: ${KOPIC_RABBIT_OUTBOUND_EXCHANGE:kopic.ws.exchange}
     inbound-queue-prefix: ${KOPIC_RABBIT_INBOUND_QUEUE_PREFIX:kopic.ws.event.}

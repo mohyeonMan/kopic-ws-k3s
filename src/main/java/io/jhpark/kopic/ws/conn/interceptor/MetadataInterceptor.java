@@ -14,6 +14,7 @@ import org.springframework.web.socket.server.HandshakeInterceptor;
 import org.springframework.web.util.UriComponentsBuilder;
 
 import io.jhpark.kopic.ws.common.metrics.WsMetrics;
+import io.jhpark.kopic.ws.common.runtime.WsRuntimeState;
 import io.jhpark.kopic.ws.conn.token.InvalidRouteTokenException;
 import io.jhpark.kopic.ws.conn.token.RouteTokenVerifier;
 import lombok.RequiredArgsConstructor;
@@ -31,6 +32,7 @@ public class MetadataInterceptor implements HandshakeInterceptor {
 
 	private final WsMetrics wsMetrics;
 	private final RouteTokenVerifier routeTokenVerifier;
+	private final WsRuntimeState runtimeState;
 
     
     @Override
@@ -40,6 +42,10 @@ public class MetadataInterceptor implements HandshakeInterceptor {
 		WebSocketHandler wsHandler,
 		Map<String, Object> attributes
 	) {
+		if (runtimeState.isDraining()) {
+			return reject(response, HttpStatus.SERVICE_UNAVAILABLE, "draining", "ws is draining");
+		}
+
 		URI uri = request.getURI();
 		var queryParams = UriComponentsBuilder.fromUri(uri).build().getQueryParams();
 		try {
@@ -60,7 +66,7 @@ public class MetadataInterceptor implements HandshakeInterceptor {
 			attributes.put(ATTR_ACTION, metadata.action());
 			return true;
 		} catch (InvalidRouteTokenException | IllegalArgumentException e) {
-			return reject(response, "invalid_route_token", e.getMessage());
+			return reject(response, HttpStatus.UNAUTHORIZED, "invalid_route_token", e.getMessage());
 		}
 	}
 
@@ -75,7 +81,7 @@ public class MetadataInterceptor implements HandshakeInterceptor {
 		}
 	}
 
-	private boolean reject(ServerHttpResponse response, String reason, String message) {
+	private boolean reject(ServerHttpResponse response, HttpStatus status, String reason, String message) {
 		log.warn("ws handshake rejected {}: {}", reason, message);
 		wsMetrics.increment(
 			"kopic_ws_handshake_total",
@@ -84,7 +90,7 @@ public class MetadataInterceptor implements HandshakeInterceptor {
 			"reason",
 			reason
 		);
-		response.setStatusCode(HttpStatus.UNAUTHORIZED);
+		response.setStatusCode(status);
 		return false;
 	}
 

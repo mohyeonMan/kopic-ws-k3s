@@ -14,6 +14,7 @@ import org.springframework.web.socket.handler.TextWebSocketHandler;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 
 import io.jhpark.kopic.ws.common.metrics.WsMetrics;
+import io.jhpark.kopic.ws.common.runtime.WsRuntimeState;
 import io.jhpark.kopic.ws.common.util.CommonMapper;
 import io.jhpark.kopic.ws.conn.command.handler.WsEventDispatcher;
 import io.jhpark.kopic.ws.conn.config.WsConnProperties;
@@ -32,9 +33,15 @@ public class WsConnHandler extends TextWebSocketHandler {
     private final WsEventDispatcher wsEventDispatcher;
     private final CommonMapper commonMapper;
     private final WsMetrics wsMetrics;
+    private final WsRuntimeState runtimeState;
 
     @Override
     public void afterConnectionEstablished(WebSocketSession session) {
+        if (runtimeState.isDraining()) {
+            rejectEstablishedDuringDrain(session);
+            return;
+        }
+
         session.setTextMessageSizeLimit(wsConnProperties.maxTextMessageSize());
 
         WsSession wsSession = new WsSession(
@@ -139,6 +146,19 @@ public class WsConnHandler extends TextWebSocketHandler {
                 }
             );
         // log.info("connection closed: {}", session.getId());
+    }
+
+    private void rejectEstablishedDuringDrain(WebSocketSession session) {
+        wsMetrics.increment(
+            "kopic_ws_connection_total",
+            "event",
+            "rejected_draining"
+        );
+        try {
+            session.close(new CloseStatus(1012, "ws draining"));
+        } catch (Exception e) {
+            log.warn("Failed to close connection established during drain: {}", session.getId(), e);
+        }
     }
 
     private String requireTextAttribute(WebSocketSession session, String attributeName) {
