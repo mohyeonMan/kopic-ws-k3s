@@ -241,7 +241,7 @@ private roomCode로 새 사용자가 들어오더라도 해당 방이 삭제 예
 
 현재 GE 코드 기준으로 입장 응답(e:304)의 `RoomSnapshot`에는 drain 상태 필드가 없다.
 
-클라이언트는 이후 수신하는 notification 이벤트(450) 또는 room closed 이벤트(451)를 기준으로 drain 상태를 반영한다.
+클라이언트는 이후 수신하는 notification 이벤트(450) 또는 room closed close frame을 기준으로 drain 상태를 반영한다.
 
 
 ---
@@ -478,6 +478,21 @@ WS가 `SIGTERM`을 받으면 다음을 수행한다.
 8. WebSocket close 발생 시 roomId가 있는 세션만 GE에 disconnect 이벤트(102) 전송
 ```
 
+GE에서 room closed 이벤트(451)가 오면 WS는 이를 클라이언트에 TextMessage로 전달하지 않는다.
+
+```text
+GE -> WS: 451 room closed 수신
+
+1. payload.r 로 room closed 사유 확인
+2. WsSession.roomId = null 로 변경
+3. client WebSocket close
+   - close code = 4001
+   - close reason = ROOM_CLOSED:{reason}
+4. afterConnectionClosed 실행
+5. roomId == null 이므로 GE에 disconnect 이벤트(102)를 보내지 않음
+6. sessionRegistry에서 세션 제거
+```
+
 현재 WS 구현의 `WS_DRAIN_NOTICE`는 다음과 같다.
 
 ```json
@@ -542,7 +557,7 @@ type ServerDrainState = {
 이때 우선순위는 다음과 같다.
 
 ```text
-room closed 이벤트(451)
+room closed close frame(4001, ROOM_CLOSED:*)
 > notification 이벤트(450)
 > WS_DRAIN_NOTICE
 > 일반 network close
@@ -566,7 +581,7 @@ WS_DRAIN_NOTICE 수신
 
 - wsDrain = true
 - 사용자에게 별도 안내 문구를 표시하지 않음
-- room closed 이벤트(451)를 이미 받았으면 사용자 행동은 변경하지 않음
+- room closed close frame을 이미 받았으면 사용자 행동은 변경하지 않음
 - 기존 연결은 유지
 - 실제 close가 발생하면 fallback 재연결
 ```
@@ -587,38 +602,36 @@ notification 이벤트(450) 수신
 - 기존 WS가 살아 있으면 그대로 사용
 ```
 
-### room closed 이벤트(451) 수신
+### room closed close frame 수신
 
-room closed 이벤트는 현재 방이 정리되는 명령이다.  
+room closed close frame은 현재 방이 정리되는 명령이다.  
 반드시 수용한다.
 
 ```text
-room closed 이벤트(451) 수신
+room closed close frame 수신
 
 - geDrain = true
-- payload.r 로 종료 사유 확인
+- close code = 4001
+- close reason 으로 종료 사유 확인
   - DRAIN_GAME_ENDED
   - DRAIN_WAITING_ROOM
   - DRAIN_FORCE_CLOSE
-- payload.t 를 사용자 안내 문구로 사용
 - 즉시 로비 이동 흐름을 수행
-- 이때 wsDrain=true라고 해서 즉시 새 WS에 연결하지 않음
-- 기존 WS가 살아 있으면 그대로 사용
-- 이후 WS close가 발생하면 fallback 재연결
+- 이후 fallback 재연결
 ```
 
 정책적으로 중요한 점은 다음이다.
 
 ```text
 WS_DRAIN은 재연결 참고값이다.
-room closed 이벤트(451)는 방/게임 종료 명령이다.
+room closed close frame은 방/게임 종료 명령이다.
 ```
 
-따라서 둘이 동시에 발생하면 room closed 이벤트(451)가 우선한다.
+따라서 둘이 동시에 발생하면 room closed close frame이 우선한다.
 
 ```text
 이미 room closed 상태이면 이후 WS_DRAIN_NOTICE는 사용자 행동을 바꾸지 않는다.
-이미 WS_DRAIN 상태였더라도 room closed 이벤트(451)가 오면 room closed 정책으로 덮어쓴다.
+이미 WS_DRAIN 상태였더라도 room closed close frame을 받으면 room closed 정책으로 덮어쓴다.
 ```
 
 ---
@@ -634,16 +647,16 @@ WS_DRAIN_NOTICE
 
 notification 이벤트(450) / room closed 이벤트(451)
 - 현재 방 또는 게임 서버가 종료 예정
+- 451은 WS가 close frame(4001, ROOM_CLOSED:*)으로 변환
 ```
 
 동시 발생 시 정책은 다음이다.
 
 ```text
-1. room closed 이벤트(451)가 있으면 room closed가 우선한다.
+1. room closed close frame이 있으면 room closed가 우선한다.
 2. 사용자는 방/게임 종료 흐름을 따른다.
 3. WS_DRAIN은 내부 참고값으로만 유지한다.
-4. 기존 WS가 살아 있으면 그대로 둔다.
-5. 실제 WS close가 발생하면 fallback 재연결한다.
+4. 실제 WS close 이후 fallback 재연결한다.
 ```
 
 사용자에게는 WS와 GE를 모두 설명하지 않는다.  
@@ -657,10 +670,10 @@ WS만 DRAIN
 GE DRAIN
 - 현재 방 또는 게임이 정리된다.
 - notification 이벤트(450)는 안내로 처리한다.
-- room closed 이벤트(451)는 로비 이동 명령으로 처리한다.
+- room closed close frame은 로비 이동 명령으로 처리한다.
 
 WS + GE DRAIN
-- room closed 이벤트(451)를 사용자 행동 기준으로 우선 처리한다.
+- room closed close frame을 사용자 행동 기준으로 우선 처리한다.
 - WS DRAIN은 내부 연결 참고값으로 처리한다.
 ```
 
@@ -839,7 +852,7 @@ DRAIN 중 notification 이벤트(450)가 발송되는 대표 상황:
 
 ### room closed 이벤트(451)
 
-GE가 room을 실제로 정리할 때 사용한다.
+GE가 room을 실제로 정리할 때 WS에 발송한다.
 
 ```json
 {
@@ -854,6 +867,9 @@ GE가 room을 실제로 정리할 때 사용한다.
 - 종료 이벤트다.
 - payload.r 은 종료 사유다.
 - payload.t 는 사용자 안내 문구다.
+- WS는 이 이벤트를 client TextMessage로 전달하지 않는다.
+- WS는 payload.r 을 close reason으로 변환한 뒤 client WebSocket을 닫는다.
+- payload.r 이 없거나 비어 있으면 UNKNOWN을 사용한다.
 - 이벤트 발송 후 RoomJob은 requestClose를 반환한다.
 ```
 
@@ -880,12 +896,22 @@ DRAIN_FORCE_CLOSE
 }
 ```
 
+WS 처리:
+
+```text
+- room closed 이벤트(451)를 받으면 WsSession.roomId를 null로 변경한다.
+- payload.r 값을 그대로 close reason에 사용한다.
+- payload.r 이 없거나 비어 있으면 UNKNOWN을 사용한다.
+- client WebSocket을 close code 4001, reason ROOM_CLOSED:{payload.r} 로 닫는다.
+- afterConnectionClosed에서는 roomId == null 이므로 GE에 102를 다시 보내지 않는다.
+```
+
 클라이언트 처리:
 
 ```text
-- room closed 이벤트(451)를 받으면 현재 방은 종료된 것으로 처리한다.
-- payload.r 로 세부 사유를 구분한다.
-- payload.t 를 표시하고 로비 이동 흐름을 수행한다.
+- close code 4001과 reason ROOM_CLOSED:* 를 받으면 현재 방은 종료된 것으로 처리한다.
+- reason 으로 세부 사유를 구분한다.
+- 로비 이동 흐름을 수행한다.
 ```
 
 ---
@@ -953,23 +979,24 @@ WS가 DRAIN에 진입했음을 클라이언트에 알릴 때 사용한다.
 7. 재연결 시점 판단은 client에 위임
 8. 기존 연결은 즉시 끊지 않음
 9. WebSocket close 발생 시 roomId가 있는 세션만 GE에 disconnect 이벤트(102) 전송
-10. Rabbit listener는 WsDrainService callback 이후 종료되도록 낮은 phase 유지
-11. 비정상 종료에 대비해 GE의 stale session 정리 필요
+10. GE room closed 이벤트(451)는 client TextMessage로 전달하지 않고 close frame으로 변환
+11. 451 처리 시 WsSession.roomId를 null로 변경해 102 재전송을 막음
+12. Rabbit listener는 WsDrainService callback 이후 종료되도록 낮은 phase 유지
+13. 비정상 종료에 대비해 GE의 stale session 정리 필요
 ```
 
 ### Client
 
 ```text
 1. wsDrain / geDrain 상태값 분리
-2. room closed 이벤트(451)가 WS_DRAIN보다 우선
+2. room closed close frame(4001, ROOM_CLOSED:*)이 WS_DRAIN보다 우선
 3. WS_DRAIN은 즉시 재연결 트리거가 아님
 4. WS_DRAIN은 close 발생 시 fallback 재연결 참고값
-5. room closed 이벤트(451)는 방/게임 종료 명령으로 반드시 수용
-6. room closed 이벤트(451) 이후 wsDrain=true라고 해서 즉시 새 WS로 연결하지 않음
+5. room closed close frame은 방/게임 종료 명령으로 반드시 수용
+6. room closed close frame 이후 로비 이동 흐름 수행
 7. 기존 WS가 살아 있으면 그대로 사용
 8. WS close가 발생하면 fallback 재연결
 9. notification 이벤트(450)를 받으면 안내 문구와 삭제 예정 상태 표시 가능
-10. room closed 이벤트(451)를 받으면 로비 이동 흐름 수행
 ```
 
 ### Lobby
@@ -1006,15 +1033,15 @@ WS scale-in
 - WS는 GE에 세션 상태를 묻지 않음
 
 Client
-- room closed 이벤트(451)가 WS_DRAIN보다 우선
+- room closed close frame(4001, ROOM_CLOSED:*)이 WS_DRAIN보다 우선
 - WS_DRAIN_NOTICE(452)는 사용자 안내가 아닌 내부 트리거
 - WS_DRAIN은 close 시 재연결 참고값
 - notification 이벤트(450)는 안내
-- room closed 이벤트(451)는 방/게임 종료 명령
+- room closed close frame은 방/게임 종료 명령
 - wsDrain=true라고 즉시 새 WS로 연결하지 않음
 
 핵심
 - GE는 방과 게임을 정리한다.
 - WS는 연결 종료 예정 상태를 알리고 기존 참여 연결을 보호한다.
-- Client는 room closed 이벤트(451)를 우선하고, WS close 시 fallback 재연결한다.
+- Client는 room closed close frame을 우선하고, WS close 시 fallback 재연결한다.
 ```

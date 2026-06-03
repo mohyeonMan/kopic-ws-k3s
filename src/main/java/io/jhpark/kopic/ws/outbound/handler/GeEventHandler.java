@@ -1,6 +1,7 @@
 package io.jhpark.kopic.ws.outbound.handler;
 
 import org.springframework.stereotype.Component;
+import org.springframework.web.socket.CloseStatus;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -17,6 +18,11 @@ import lombok.extern.slf4j.Slf4j;
 @Component
 @RequiredArgsConstructor
 public class GeEventHandler {
+
+	private static final int ROOM_CLOSED_CLOSE_CODE = 4001;
+	private static final String CLOSE_REASON_PREFIX = "ROOM_CLOSED:";
+	private static final String UNKNOWN_CLOSE_REASON = "UNKNOWN";
+	private static final int MAX_ROOM_CLOSE_REASON_LENGTH = 80;
 
 	private final SessionRegistry sessionRegistry;
 	private final WsMessageSender wsMessageSender;
@@ -51,6 +57,7 @@ public class GeEventHandler {
 
 		switch (event.envelope().e()) {
 			case 304 -> handleJoinAccepted(event);
+			case 451 -> handleRoomClosed(event);
 			default -> handleDefault(event);
 		}
 	}
@@ -83,6 +90,52 @@ public class GeEventHandler {
 		wsMessageSender.sendMessage(event.targetSessionId(), removeRid(event.envelope()));
 	}
 
+	private void handleRoomClosed(GeEvent event) {
+		sessionRegistry.findBySessionId(event.targetSessionId())
+			.ifPresentOrElse(
+				wsSession -> {
+					String previousRoomId = wsSession.getRoomId();
+					wsSession.setRoomId(null);
+					if (wsSession.getSession() == null || !wsSession.getSession().isOpen()) {
+						wsMetrics.increment(
+							"kopic_ws_to_client_close_failures_total",
+							"reason",
+							"session_closed"
+						);
+						log.warn("Cannot close room closed session because socket is closed: {}", event.targetSessionId());
+						return;
+					}
+					try {
+						String closeReason = CLOSE_REASON_PREFIX + roomCloseReason(event.envelope().p());
+						wsSession.getSession().close(new CloseStatus(ROOM_CLOSED_CLOSE_CODE, closeReason));
+						wsMetrics.increment(
+							"kopic_ws_connection_total",
+							"event",
+							"room_closed_close_requested"
+						);
+						log.debug("Requested room closed socket close. targetSessionId={} reason={}",
+							event.targetSessionId(), closeReason);
+					} catch (Exception e) {
+						wsMetrics.increment(
+							"kopic_ws_to_client_close_failures_total",
+							"reason",
+							"close_exception"
+						);
+						log.error("Failed to close room closed session: {}", event.targetSessionId(), e);
+						wsSession.setRoomId(previousRoomId);
+					}
+				},
+				() -> {
+					wsMetrics.increment(
+						"kopic_ws_ge_inbound_rejected_total",
+						"reason",
+						"unknown_target_session"
+					);
+					log.warn("Cannot close room closed session, unknown targetSessionId={}", event.targetSessionId());
+				}
+			);
+	}
+
 	private void handleDefault(GeEvent event) {
 		log.debug(
 			"Handling default outbound event e={} targetSessionId={}",
@@ -101,6 +154,18 @@ public class GeEventHandler {
 		ObjectNode copiedPayload = objectPayload.deepCopy();
 		copiedPayload.remove("rid");
 		return new KopicEnvelope(envelope.e(), copiedPayload);
+	}
+
+	private String roomCloseReason(JsonNode payload) {
+		String reason = payload == null || payload.isNull() ? null : payload.path("r").asText(null);
+		if (reason == null || reason.isBlank()) {
+			return UNKNOWN_CLOSE_REASON;
+		}
+		String trimmedReason = reason.trim();
+		if (trimmedReason.length() <= MAX_ROOM_CLOSE_REASON_LENGTH) {
+			return trimmedReason;
+		}
+		return trimmedReason.substring(0, MAX_ROOM_CLOSE_REASON_LENGTH);
 	}
 
 	private boolean isBlank(String value) {
